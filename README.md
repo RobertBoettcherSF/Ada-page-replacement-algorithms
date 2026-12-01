@@ -11,7 +11,7 @@ This is an Ada implementation of various **page replacement algorithms** used in
 | **FIFO** (First-In-First-Out) | Replaces the page that has been in memory the longest |
 | **LRU** (Least Recently Used) | Replaces the page that hasn't been accessed for the longest time |
 | **Random** | Replaces a randomly selected page |
-| Clock | Uses a circular list with reference bits (not fully implemented) |
+| Clock | Second-chance: circular list with reference bits |
 | Optimal | Replaces the page that won't be used for the longest time in the future (theoretical) |
 | NRU (Not Recently Used) | Uses reference and modified bits to select victims |
 
@@ -109,15 +109,12 @@ Random          |  10         |  7
 - **Page Faults**: How many times a page was not in memory and had to be loaded
 - **Replacements**: How many times an existing page had to be evicted to make room
 
-### Important Notes
+### Notes
 
-The current implementation has some known issues:
-
-1. **Page Fault Counting**: All page references are currently counted as faults (incorrect)
-2. **LRU Implementation**: Currently uses FIFO logic instead of proper LRU tracking
-3. **Algorithm Comparison**: With the current reference string and 3 frames, all algorithms show identical results
-
-These issues are documented in the code comments and should be addressed in future updates.
+- A page fault is counted only when the referenced page is not in memory.
+- FIFO evicts the page loaded longest ago, LRU the page used longest ago, Clock gives pages with the reference bit a second chance, Optimal evicts the page whose next use is furthest away.
+- NRU evicts from the lowest (reference, modified) class and clears all reference bits every `Num_Frames` references. Reference strings carry no write information, so every page is clean.
+- `make check` compares FIFO, LRU, Clock and Optimal with brute-force reference simulators on 1,000 random reference strings (fixed seed) and checks invariants for NRU and Random.
 
 ## Customizing the Simulation
 

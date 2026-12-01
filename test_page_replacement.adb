@@ -73,15 +73,8 @@ begin
    Ada.Text_IO.New_Line;
    
    --  Explanation of results
-   Ada.Text_IO.Put_Line("Note: All algorithms show the same results because:");
-   Ada.Text_IO.Put_Line("  1. The current implementation has a bug where ALL page");
-   Ada.Text_IO.Put_Line("     references are counted as page faults.");
-   Ada.Text_IO.Put_Line("  2. The LRU algorithm currently uses FIFO logic.");
-   Ada.Text_IO.Put_Line("  3. With only 3 frames and this reference string,");
-   Ada.Text_IO.Put_Line("     the behavior happens to be identical.");
-   Ada.Text_IO.New_Line;
-   
-   Ada.Text_IO.Put_Line("For a proper comparison, these issues should be fixed.");
+   Ada.Text_IO.Put_Line("Faults count only references to pages that are not in memory;");
+   Ada.Text_IO.Put_Line("run 'make check' to compare every algorithm with brute-force simulators.");
    Ada.Text_IO.New_Line;
 
 end Test_Page_Replacement;

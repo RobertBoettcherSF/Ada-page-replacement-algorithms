@@ -43,6 +43,7 @@ package Page_Replacement is
       Page : Page_Number;
       State : Page_State;
       Last_Used : Page_Count := 0;
+      Loaded_At : Page_Count := 0;   -- reference number when the page was brought in (FIFO order)
       In_Memory : Boolean := False;
    end record;
 

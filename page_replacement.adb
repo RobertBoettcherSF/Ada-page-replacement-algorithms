@@ -42,6 +42,7 @@ package body Page_Replacement is
             Page => 0,
             State => (Ref => Unreferenced, Modified => Clean),
             Last_Used => 0,
+            Loaded_At => 0,
             In_Memory => False
          );
       end loop;
@@ -134,17 +135,29 @@ package body Page_Replacement is
    --  
    --  Returns: The frame number of the page that was loaded first (oldest)
    ---------------------------------------------------------------------------
+   function Has_Free_Frame (
+      The_Page_Table : Page_Table_Type
+   ) return Boolean is
+   begin
+      for I in The_Page_Table'Range loop
+         if not The_Page_Table(I).In_Memory then
+            return True;
+         end if;
+      end loop;
+      return False;
+   end Has_Free_Frame;
+
    function Find_FIFO_Victim (
       The_Page_Table : Page_Table_Type
    ) return Frame_Number is
       Oldest_Time : Page_Count := Page_Count'Last;
       Oldest_Frame : Frame_Number := The_Page_Table'First;
    begin
-      --  Find the frame with the smallest last_used timestamp
+      --  Find the frame with the smallest load time
       --  This is the page that has been in memory the longest
       for I in The_Page_Table'Range loop
-         if The_Page_Table(I).In_Memory and The_Page_Table(I).Last_Used < Oldest_Time then
-            Oldest_Time := The_Page_Table(I).Last_Used;
+         if The_Page_Table(I).In_Memory and The_Page_Table(I).Loaded_At < Oldest_Time then
+            Oldest_Time := The_Page_Table(I).Loaded_At;
             Oldest_Frame := I;
          end if;
       end loop;
@@ -157,10 +170,8 @@ package body Page_Replacement is
    --  Purpose: Find the victim frame for LRU (Least Recently Used) algorithm
    --  The LRU algorithm replaces the page that hasn't been used for the longest time.
    --  
-   --  Note: In this implementation, LRU uses the same logic as FIFO because
-   --  we're using the Last_Used timestamp to track both insertion time and
-   --  last access time. For a proper LRU, Last_Used should be updated on every
-   --  page access, not just on page faults.
+   --  Last_Used is updated on every access (hit or fault), so the smallest
+   --  value belongs to the least recently used page.
    --  
    --  Parameters:
    --    The_Page_Table - The page table to search
@@ -170,11 +181,110 @@ package body Page_Replacement is
    function Find_LRU_Victim (
       The_Page_Table : Page_Table_Type
    ) return Frame_Number is
+      Oldest_Time : Page_Count := Page_Count'Last;
+      Oldest_Frame : Frame_Number := The_Page_Table'First;
    begin
-      --  For now, using FIFO logic. In a full implementation, this would
-      --  track actual usage timestamps and find the least recently accessed page.
-      return Find_FIFO_Victim(The_Page_Table);
+      for I in The_Page_Table'Range loop
+         if The_Page_Table(I).In_Memory and The_Page_Table(I).Last_Used < Oldest_Time then
+            Oldest_Time := The_Page_Table(I).Last_Used;
+            Oldest_Frame := I;
+         end if;
+      end loop;
+      return Oldest_Frame;
    end Find_LRU_Victim;
+
+   ---------------------------------------------------------------------------
+   --  Find_Clock_Victim
+   --
+   --  Second-chance: starting at the hand, frames whose reference bit is set
+   --  get the bit cleared and are skipped; the first frame without it is the
+   --  victim and the hand moves past it.
+   ---------------------------------------------------------------------------
+   function Find_Clock_Victim (
+      The_Page_Table : in out Page_Table_Type;
+      Hand : in out Frame_Number
+   ) return Frame_Number is
+      Victim : Frame_Number;
+
+      procedure Advance is
+      begin
+         if Hand = The_Page_Table'Last then
+            Hand := The_Page_Table'First;
+         else
+            Hand := Hand + 1;
+         end if;
+      end Advance;
+   begin
+      while The_Page_Table(Hand).State.Ref = Referenced loop
+         The_Page_Table(Hand).State.Ref := Unreferenced;
+         Advance;
+      end loop;
+      Victim := Hand;
+      Advance;
+      return Victim;
+   end Find_Clock_Victim;
+
+   ---------------------------------------------------------------------------
+   --  Find_Optimal_Victim
+   --
+   --  Belady's optimal: evict the page whose next use lies furthest in the
+   --  future (a page that is never used again is preferred).
+   ---------------------------------------------------------------------------
+   function Find_Optimal_Victim (
+      The_Page_Table : Page_Table_Type;
+      The_References : Reference_String_Type;
+      Now : Positive
+   ) return Frame_Number is
+      Best_Next : Natural := 0;
+      Best_Frame : Frame_Number := The_Page_Table'First;
+   begin
+      for F in The_Page_Table'Range loop
+         if The_Page_Table(F).In_Memory then
+            declare
+               Next : Natural := Natural'Last;
+            begin
+               for K in Now + 1 .. The_References'Last loop
+                  if The_References(K) = The_Page_Table(F).Page then
+                     Next := K;
+                     exit;
+                  end if;
+               end loop;
+               if Next > Best_Next then
+                  Best_Next := Next;
+                  Best_Frame := F;
+               end if;
+            end;
+         end if;
+      end loop;
+      return Best_Frame;
+   end Find_Optimal_Victim;
+
+   ---------------------------------------------------------------------------
+   --  Find_NRU_Victim
+   --
+   --  Not Recently Used: the lowest class wins, class = 2 * reference bit +
+   --  modified bit (the first such frame). Simulate clears all reference bits
+   --  every Num_Frames references.
+   ---------------------------------------------------------------------------
+   function Find_NRU_Victim (
+      The_Page_Table : Page_Table_Type
+   ) return Frame_Number is
+      Best_Class : Natural := Natural'Last;
+      Best_Frame : Frame_Number := The_Page_Table'First;
+      Class : Natural;
+   begin
+      for F in The_Page_Table'Range loop
+         if The_Page_Table(F).In_Memory then
+            Class := (if The_Page_Table(F).State.Ref = Referenced then 2 else 0)
+                   + (if The_Page_Table(F).State.Modified = Dirty then 1 else 0);
+            if Class < Best_Class then
+               Best_Class := Class;
+               Best_Frame := F;
+            end if;
+         end if;
+      end loop;
+      return Best_Frame;
+   end Find_NRU_Victim;
 
    ---------------------------------------------------------------------------
    --  Find_Random_Victim
@@ -282,12 +392,6 @@ package body Page_Replacement is
             Free_Frame : Frame_Number;
             Victim : Frame_Number;
          begin
-            --  Count this as a page reference (will be incremented for faults)
-            --  Note: The current implementation counts all references as faults
-            --  which is incorrect. A page fault only occurs when the page is NOT
-            --  in memory. This should be fixed in a future update.
-            Stats.Page_Faults := Stats.Page_Faults + 1;
-
             --  Check if the page is already in memory
             if Is_In_Memory(The_Page_Table, Reference) then
                --  Page hit: update the page's state and last used time
@@ -299,15 +403,17 @@ package body Page_Replacement is
                end;
             else
                --  Page fault: need to load the page into memory
+               Stats.Page_Faults := Stats.Page_Faults + 1;
                
                --  First, try to find a free frame
                Free_Frame := Find_Free_Frame(The_Page_Table);
-               if Free_Frame > 0 then
+               if Has_Free_Frame(The_Page_Table) then
                   --  Found a free frame: load the page there
                   The_Page_Table(Free_Frame) := (
                      Page => Reference,
                      State => (Ref => Referenced, Modified => Clean),
                      Last_Used => Current_Time,
+                     Loaded_At => Current_Time,
                      In_Memory => True
                   );
                else
@@ -315,8 +421,10 @@ package body Page_Replacement is
                   case Algorithm is
                      when FIFO => Victim := Find_FIFO_Victim(The_Page_Table);
                      when LRU => Victim := Find_LRU_Victim(The_Page_Table);
+                     when Clock => Victim := Find_Clock_Victim(The_Page_Table, Hand);
+                     when Optimal => Victim := Find_Optimal_Victim(The_Page_Table, The_References, I);
+                     when NRU => Victim := Find_NRU_Victim(The_Page_Table);
                      when Random_Alg => Victim := Find_Random_Victim(The_Page_Table);
-                     when others => Victim := Find_FIFO_Victim(The_Page_Table);
                   end case;
 
                   --  Replace the victim page with the new page
@@ -324,6 +432,7 @@ package body Page_Replacement is
                      Page => Reference,
                      State => (Ref => Referenced, Modified => Clean),
                      Last_Used => Current_Time,
+                     Loaded_At => Current_Time,
                      In_Memory => True
                   );
                   
@@ -332,6 +441,13 @@ package body Page_Replacement is
                end if;
             end if;
          end;
+
+         --  NRU: periodically forget which pages were recently used
+         if Algorithm = NRU and then (I - The_References'First + 1) mod Positive (Num_Frames) = 0 then
+            for F in The_Page_Table'Range loop
+               The_Page_Table(F).State.Ref := Unreferenced;
+            end loop;
+         end if;
       end loop;
    end Simulate;
 

@@ -80,13 +80,17 @@ procedure Check_Page_Replacement is
       Len : constant Positive := 1 + Rand (60);
       Pages : constant Positive := 1 + Rand (12);
       N : constant Positive := 1 + Rand (8);
-      Refs : Reference_String_Type (1 .. Len);
+      Refs : Reference_String_Type (1 .. Len) := [others => 0];
       Distinct : Natural := 0;
       Seen : array (0 .. 1000) of Boolean := [others => False];
       Opt : Algorithm_Statistics;
    begin
       for I in Refs'Range loop
-         Refs (I) := (if Rand (3) = 0 and then I > 1 then Refs (I - 1) else Page_Number (Rand (Pages)));
+         if I > 1 and then Rand (3) = 0 then
+            Refs (I) := Refs (I - 1);
+         else
+            Refs (I) := Page_Number (Rand (Pages));
+         end if;
          if not Seen (Natural (Refs (I))) then Seen (Natural (Refs (I))) := True; Distinct := Distinct + 1; end if;
       end loop;
       Simulate (Refs, Frame_Number (N), Optimal, Opt);
